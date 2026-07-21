@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 
 interface WriteViolation {
   type: "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "TRUNCATE";
@@ -37,6 +38,10 @@ export class ExecuteProcedureTool implements Tool {
           "Input parameters as key-value pairs. Keys with or without '@' prefix are both accepted. " +
           "Example: { \"@CampaniaId\": \"C2024\", \"PaisId\": 51 }",
         additionalProperties: true,
+      },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
       },
     },
     required: ["procedureName"],
@@ -127,8 +132,17 @@ export class ExecuteProcedureTool implements Tool {
   async run(params: {
     procedureName: string;
     parameters?: Record<string, any>;
-  }) {
-    const { procedureName, parameters = {} } = params;
+    connection?: string;
+  }, pool: sql.ConnectionPool) {
+    const { procedureName, parameters = {}, connection } = params;
+
+    if (getReadonly(connection)) {
+      return {
+        success: false,
+        message: `Connection '${connection || "default"}' is readonly. Execute procedure operations are not allowed.`,
+        error: "READONLY_CONNECTION",
+      };
+    }
 
     // Normalize schema.name
     const cleanName = procedureName.replace(/\[|\]/g, "");
@@ -139,7 +153,7 @@ export class ExecuteProcedureTool implements Tool {
 
     // ── Step 1: Fetch definition ──────────────────────────────────────────
     try {
-      const defRequest = new sql.Request();
+      const defRequest = pool.request();
       defRequest.input("schemaName", sql.NVarChar, schemaName);
       defRequest.input("spName", sql.NVarChar, spName);
 
@@ -181,7 +195,7 @@ export class ExecuteProcedureTool implements Tool {
       }
 
       // ── Step 3: Execute inside a transaction — always rolled back ────────
-      const transaction = new sql.Transaction();
+      const transaction = new sql.Transaction(pool);
       await transaction.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
 
       let execResult: sql.IProcedureResult<any>;

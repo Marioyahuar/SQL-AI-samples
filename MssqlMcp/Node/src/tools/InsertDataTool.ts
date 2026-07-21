@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 export class InsertDataTool implements Tool {
   [key: string]: any;
   name = "insert_data";
@@ -66,12 +67,25 @@ IMPORTANT RULES:
           }
         ]
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: ["tableName", "data"],
   } as any;
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
-      const { tableName, data } = params;
+      const { tableName, data, connection } = params;
+
+      if (getReadonly(connection)) {
+        return {
+          success: false,
+          message: `Connection '${connection || "default"}' is readonly. Insert operations are not allowed.`,
+          error: "READONLY_CONNECTION",
+        };
+      }
+
       // Check if data is an array (multiple records) or single object
       const isMultipleRecords = Array.isArray(data);
       const records = isMultipleRecords ? data : [data];
@@ -93,7 +107,7 @@ IMPORTANT RULES:
         }
       }
       const columns = firstRecordColumns.join(", ");
-      const request = new sql.Request();
+      const request = pool.request();
       if (isMultipleRecords) {
         // Multiple records insert using VALUES clause - works for 1 or more records
         const valueClauses: string[] = [];

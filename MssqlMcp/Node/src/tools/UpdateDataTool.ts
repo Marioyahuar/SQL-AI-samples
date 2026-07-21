@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 
 export class UpdateDataTool implements Tool {
   [key: string]: any;
@@ -20,21 +21,33 @@ export class UpdateDataTool implements Tool {
         type: "string", 
         description: "WHERE clause to identify which records to update. Example: \"genre = 'comedy' AND created_date <= '2025-07-05'\"" 
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: ["tableName", "updates", "whereClause"],
   } as any;
 
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     let query: string | undefined;
     try {
-      const { tableName, updates, whereClause } = params;
-      
+      const { tableName, updates, whereClause, connection } = params;
+
+      if (getReadonly(connection)) {
+        return {
+          success: false,
+          message: `Connection '${connection || "default"}' is readonly. Update operations are not allowed.`,
+          error: "READONLY_CONNECTION",
+        };
+      }
+
       // Basic validation: ensure whereClause is not empty
       if (!whereClause || whereClause.trim() === '') {
         throw new Error("WHERE clause is required for security reasons");
       }
 
-      const request = new sql.Request();
+      const request = pool.request();
       
       // Build SET clause with parameterized queries for security
       const setClause = Object.keys(updates)

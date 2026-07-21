@@ -16,14 +16,18 @@ export class ListTableTool implements Tool {
         },
         minItems: 0
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: [],
   } as any;
 
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
       const { parameters } = params;
-      const request = new sql.Request();
+      const request = pool.request();
       const schemaFilter = parameters && parameters.length > 0 ? `AND TABLE_SCHEMA IN (${parameters.map((p: string) => `'${p}'`).join(", ")})` : "";
       const query = `SELECT TABLE_SCHEMA + '.' + TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' ${schemaFilter} ORDER BY TABLE_SCHEMA, TABLE_NAME`;
       const result = await request.query(query);

@@ -1,0 +1,25 @@
+{
+  "_comment": "Copy this file to connections.json and fill in your real connection details. Set the MSSQL_CONNECTIONS_FILE env var to point elsewhere if desired.",
+  "default": "local-sql",
+  "connections": {
+    "local-sql": {
+      "authMode": "sql",
+      "server": "your-server.database.windows.net",
+      "database": "your_database",
+      "port": 1433,
+      "user": "YOUR_USERNAME_HERE",
+      "password": "YOUR_PASSWORD_HERE",
+      "trustServerCertificate": true,
+      "connectionTimeout": 30,
+      "readonly": false
+    },
+    "prod-azure-ad": {
+      "authMode": "azure",
+      "server": "your-other-server.database.windows.net",
+      "database": "your_other_database",
+      "trustServerCertificate": false,
+      "connectionTimeout": 30,
+      "readonly": true
+    }
+  }
+}

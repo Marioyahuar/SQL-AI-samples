@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 
 export class CreateProcedureTool implements Tool {
   [key: string]: any;
@@ -15,6 +16,10 @@ export class CreateProcedureTool implements Tool {
         type: "string",
         description:
           "Full T-SQL definition starting with CREATE OR ALTER PROCEDURE (or CREATE PROCEDURE / ALTER PROCEDURE).",
+      },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
       },
     },
     required: ["definition"],
@@ -55,9 +60,17 @@ export class CreateProcedureTool implements Tool {
     return { isValid: true };
   }
 
-  async run(params: { definition: string }) {
+  async run(params: { definition: string; connection?: string }, pool: sql.ConnectionPool) {
     try {
-      const { definition } = params;
+      const { definition, connection } = params;
+
+      if (getReadonly(connection)) {
+        return {
+          success: false,
+          message: `Connection '${connection || "default"}' is readonly. Create/alter procedure operations are not allowed.`,
+          error: "READONLY_CONNECTION",
+        };
+      }
 
       const validation = this.validate(definition);
       if (!validation.isValid) {
@@ -68,7 +81,7 @@ export class CreateProcedureTool implements Tool {
         };
       }
 
-      const request = new sql.Request();
+      const request = pool.request();
       await request.batch(definition);
 
       return {

@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 
 export class CreateTableTool implements Tool {
   [key: string]: any;
@@ -20,20 +21,33 @@ export class CreateTableTool implements Tool {
           },
           required: ["name", "type"]
         }
-      }
+      },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: ["tableName", "columns"],
   } as any;
 
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
-      const { tableName, columns } = params;
+      const { tableName, columns, connection } = params;
+
+      if (getReadonly(connection)) {
+        return {
+          success: false,
+          message: `Connection '${connection || "default"}' is readonly. Create table operations are not allowed.`,
+          error: "READONLY_CONNECTION",
+        };
+      }
+
       if (!Array.isArray(columns) || columns.length === 0) {
         throw new Error("'columns' must be a non-empty array");
       }
       const columnDefs = columns.map((col: any) => `[${col.name}] ${col.type}`).join(", ");
       const query = `CREATE TABLE [${tableName}] (${columnDefs})`;
-      await new sql.Request().query(query);
+      await pool.request().query(query);
       return {
         success: true,
         message: `Table '${tableName}' created successfully.`

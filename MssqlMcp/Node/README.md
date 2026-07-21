@@ -162,6 +162,35 @@ Once configured, you can interact with your database using natural language:
 - "Update all pending orders to completed status"
 - "List all tables in the database"
 
+## Multiple connections
+
+By default the server reads a single connection from the env vars above (`SERVER_NAME`, `DATABASE_NAME`, etc.). To manage several databases from the same server, create a `connections.json` file (see `connections.example.json`) next to the server, listing named connections and which one is the `default`:
+
+```json
+{
+  "default": "local",
+  "connections": {
+    "local": {
+      "authMode": "sql",
+      "server": "your-server",
+      "database": "your-database",
+      "port": 1433,
+      "user": "your-user",
+      "password": "your-password",
+      "trustServerCertificate": true,
+      "connectionTimeout": 30,
+      "readonly": false
+    }
+  }
+}
+```
+
+- The file path defaults to `connections.json` in the server's working directory; set `MSSQL_CONNECTIONS_FILE` to point elsewhere.
+- If the file doesn't exist, the server falls back to the env-var-based single connection described above — existing setups keep working unchanged.
+- Each tool now accepts an optional `connection` parameter (the connection name) to target a specific database; if omitted, the configured default connection is used.
+- Each connection has its own `readonly` flag: write tools (insert/update/create/drop/execute) reject requests against a connection marked `readonly: true`.
+- Use the new `list_connections` tool to discover the configured connection names and the current default.
+
 ## Security Notes
 
 - The server requires a WHERE clause for read operations to prevent accidental full table scans

@@ -14,11 +14,15 @@ export class DescribeProcedureTool implements Tool {
         description:
           "Name of the stored procedure, optionally schema-qualified. Example: \"dbo.usp_GetOrders\" or just \"usp_GetOrders\"",
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: ["procedureName"],
   } as any;
 
-  async run(params: { procedureName: string }) {
+  async run(params: { procedureName: string }, pool: sql.ConnectionPool) {
     try {
       const { procedureName } = params;
 
@@ -27,7 +31,7 @@ export class DescribeProcedureTool implements Tool {
       const [schemaName, spName] =
         parts.length === 2 ? parts : ["dbo", parts[0]];
 
-      const request = new sql.Request();
+      const request = pool.request();
       request.input("schemaName", sql.NVarChar, schemaName);
       request.input("spName", sql.NVarChar, spName);
 
@@ -53,7 +57,7 @@ export class DescribeProcedureTool implements Tool {
       }
 
       // Fetch parameters
-      const paramRequest = new sql.Request();
+      const paramRequest = pool.request();
       paramRequest.input("schemaName", sql.NVarChar, schemaName);
       paramRequest.input("spName", sql.NVarChar, spName);
 

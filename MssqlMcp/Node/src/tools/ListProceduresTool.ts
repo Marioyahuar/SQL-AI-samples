@@ -14,14 +14,18 @@ export class ListProceduresTool implements Tool {
         items: { type: "string" },
         minItems: 0,
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: [],
   } as any;
 
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
       const { schemas } = params || {};
-      const request = new sql.Request();
+      const request = pool.request();
       const schemaFilter =
         schemas && schemas.length > 0
           ? `AND ROUTINE_SCHEMA IN (${schemas.map((s: string) => `'${s}'`).join(", ")})`

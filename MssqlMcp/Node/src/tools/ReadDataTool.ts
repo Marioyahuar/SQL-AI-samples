@@ -9,9 +9,13 @@ export class ReadDataTool implements Tool {
   inputSchema = {
     type: "object",
     properties: {
-      query: { 
-        type: "string", 
-        description: "SQL SELECT query to execute (must start with SELECT and cannot contain destructive operations). Example: SELECT * FROM movies WHERE genre = 'comedy'" 
+      query: {
+        type: "string",
+        description: "SQL SELECT query to execute (must start with SELECT and cannot contain destructive operations). Example: SELECT * FROM movies WHERE genre = 'comedy'"
+      },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
       },
     },
     required: ["query"],
@@ -203,7 +207,7 @@ export class ReadDataTool implements Tool {
    * @param params Query parameters
    * @returns Query execution result
    */
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
       const { query } = params;
       
@@ -222,7 +226,7 @@ export class ReadDataTool implements Tool {
       console.log(`Executing validated SELECT query: ${query.substring(0, 200)}${query.length > 200 ? '...' : ''}`);
 
       // Execute the query
-      const request = new sql.Request();
+      const request = pool.request();
       const result = await request.query(query);
       
       // Sanitize the result

@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { getReadonly } from "../connectionManager.js";
 
 export class CreateIndexTool implements Tool {
   [key: string]: any;
@@ -26,13 +27,25 @@ export class CreateIndexTool implements Tool {
         description: "Whether the index should be clustered (default: false)",
         default: false
       },
+      connection: {
+        type: "string",
+        description: "Name of the SQL connection to use, as defined in connections.json. Defaults to the configured default connection."
+      },
     },
     required: ["tableName", "indexName", "columns"],
   } as any;
 
-  async run(params: any) {
+  async run(params: any, pool: sql.ConnectionPool) {
     try {
-      const { schemaName, tableName, indexName, columns, isUnique = false, isClustered = false } = params;
+      const { schemaName, tableName, indexName, columns, isUnique = false, isClustered = false, connection } = params;
+
+      if (getReadonly(connection)) {
+        return {
+          success: false,
+          message: `Connection '${connection || "default"}' is readonly. Create index operations are not allowed.`,
+          error: "READONLY_CONNECTION",
+        };
+      }
 
       let indexType = isClustered ? "CLUSTERED" : "NONCLUSTERED";
       if (isUnique) {
@@ -40,7 +53,7 @@ export class CreateIndexTool implements Tool {
       }
       const columnNames = columns.join(", ");
 
-      const request = new sql.Request();
+      const request = pool.request();
       const query = `CREATE ${indexType} INDEX ${indexName} ON ${schemaName}.${tableName} (${columnNames})`;
       await request.query(query);
       
