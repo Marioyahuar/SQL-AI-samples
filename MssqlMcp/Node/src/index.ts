@@ -20,6 +20,10 @@ import { ListTableTool } from "./tools/ListTableTool.js";
 import { DropTableTool } from "./tools/DropTableTool.js";
 import { DefaultAzureCredential, InteractiveBrowserCredential } from "@azure/identity";
 import { DescribeTableTool } from "./tools/DescribeTableTool.js";
+import { ListProceduresTool } from "./tools/ListProceduresTool.js";
+import { DescribeProcedureTool } from "./tools/DescribeProcedureTool.js";
+import { CreateProcedureTool } from "./tools/CreateProcedureTool.js";
+import { ExecuteProcedureTool } from "./tools/ExecuteProcedureTool.js";
 
 // MSSQL Database connection configuration
 // const credential = new DefaultAzureCredential();
@@ -29,16 +33,37 @@ let globalSqlPool: sql.ConnectionPool | null = null;
 let globalAccessToken: string | null = null;
 let globalTokenExpiresOn: Date | null = null;
 
-// Function to create SQL config with fresh access token, returns token and expiry
+// Function to create SQL config, supports both SQL and Azure AD authentication
 export async function createSqlConfig(): Promise<{ config: sql.config, token: string, expiresOn: Date }> {
-  const credential = new InteractiveBrowserCredential({
-    redirectUri: 'http://localhost'
-    // disableAutomaticAuthentication : true
-  });
-  const accessToken = await credential.getToken('https://database.windows.net/.default');
-
   const trustServerCertificate = process.env.TRUST_SERVER_CERTIFICATE?.toLowerCase() === 'true';
   const connectionTimeout = process.env.CONNECTION_TIMEOUT ? parseInt(process.env.CONNECTION_TIMEOUT, 10) : 30;
+  const authMode = process.env.AUTH_MODE?.toLowerCase() || 'azure';
+  const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 1433;
+
+  if (authMode === 'sql') {
+    return {
+      config: {
+        server: process.env.SERVER_NAME!,
+        database: process.env.DATABASE_NAME!,
+        port,
+        user: process.env.USERNAME!,
+        password: process.env.PASSWORD!,
+        options: {
+          encrypt: true,
+          trustServerCertificate
+        },
+        connectionTimeout: connectionTimeout * 1000,
+      },
+      token: '',
+      expiresOn: new Date(Date.now() + 24 * 60 * 60 * 1000) // SQL auth doesn't expire like tokens
+    };
+  }
+
+  // Azure AD authentication
+  const credential = new InteractiveBrowserCredential({
+    redirectUri: 'http://localhost'
+  });
+  const accessToken = await credential.getToken('https://database.windows.net/.default');
 
   return {
     config: {
@@ -54,7 +79,7 @@ export async function createSqlConfig(): Promise<{ config: sql.config, token: st
           token: accessToken?.token!,
         },
       },
-      connectionTimeout: connectionTimeout * 1000, // convert seconds to milliseconds
+      connectionTimeout: connectionTimeout * 1000,
     },
     token: accessToken?.token!,
     expiresOn: accessToken?.expiresOnTimestamp ? new Date(accessToken.expiresOnTimestamp) : new Date(Date.now() + 30 * 60 * 1000)
@@ -69,6 +94,10 @@ const createIndexTool = new CreateIndexTool();
 const listTableTool = new ListTableTool();
 const dropTableTool = new DropTableTool();
 const describeTableTool = new DescribeTableTool();
+const listProceduresTool = new ListProceduresTool();
+const describeProcedureTool = new DescribeProcedureTool();
+const createProcedureTool = new CreateProcedureTool();
+const executeProcedureTool = new ExecuteProcedureTool();
 
 const server = new Server(
   {
@@ -89,8 +118,8 @@ const isReadOnly = process.env.READONLY === "true";
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: isReadOnly
-    ? [listTableTool, readDataTool, describeTableTool] // todo: add searchDataTool to the list of tools available in readonly mode once implemented
-    : [insertDataTool, readDataTool, describeTableTool, updateDataTool, createTableTool, createIndexTool, dropTableTool, listTableTool], // add all new tools here
+    ? [listTableTool, readDataTool, describeTableTool, listProceduresTool, describeProcedureTool]
+    : [insertDataTool, readDataTool, describeTableTool, updateDataTool, createTableTool, createIndexTool, dropTableTool, listTableTool, listProceduresTool, describeProcedureTool, createProcedureTool, executeProcedureTool],
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -128,6 +157,36 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         result = await describeTableTool.run(args as { tableName: string });
         break;
+      case listProceduresTool.name:
+        result = await listProceduresTool.run(args);
+        break;
+      case describeProcedureTool.name:
+        if (!args || typeof args.procedureName !== "string") {
+          return {
+            content: [{ type: "text", text: `Missing or invalid 'procedureName' argument for describe_procedure tool.` }],
+            isError: true,
+          };
+        }
+        result = await describeProcedureTool.run(args as { procedureName: string });
+        break;
+      case createProcedureTool.name:
+        if (!args || typeof args.definition !== "string") {
+          return {
+            content: [{ type: "text", text: `Missing or invalid 'definition' argument for create_procedure tool.` }],
+            isError: true,
+          };
+        }
+        result = await createProcedureTool.run(args as { definition: string });
+        break;
+      case executeProcedureTool.name:
+        if (!args || typeof args.procedureName !== "string") {
+          return {
+            content: [{ type: "text", text: `Missing or invalid 'procedureName' argument for execute_procedure tool.` }],
+            isError: true,
+          };
+        }
+        result = await executeProcedureTool.run(args as { procedureName: string; parameters?: Record<string, any> });
+        break;
       default:
         return {
           content: [{ type: "text", text: `Unknown tool: ${name}` }],
@@ -164,15 +223,12 @@ runServer().catch((error) => {
 // Connect to SQL only when handling a request
 
 async function ensureSqlConnection() {
-  // If we have a pool and it's connected, and the token is still valid, reuse it
-  if (
-    globalSqlPool &&
-    globalSqlPool.connected &&
-    globalAccessToken &&
-    globalTokenExpiresOn &&
-    globalTokenExpiresOn > new Date(Date.now() + 2 * 60 * 1000) // 2 min buffer
-  ) {
-    return;
+  const authMode = process.env.AUTH_MODE?.toLowerCase() || 'azure';
+
+  // If we have a connected pool, reuse it (for SQL auth, no token expiry to check)
+  if (globalSqlPool && globalSqlPool.connected) {
+    if (authMode === 'sql') return;
+    if (globalAccessToken && globalTokenExpiresOn && globalTokenExpiresOn > new Date(Date.now() + 2 * 60 * 1000)) return;
   }
 
   // Otherwise, get a new token and reconnect
@@ -197,4 +253,4 @@ function wrapToolRun(tool: { run: (...args: any[]) => Promise<any> }) {
   };
 }
 
-[insertDataTool, readDataTool, updateDataTool, createTableTool, createIndexTool, dropTableTool, listTableTool, describeTableTool].forEach(wrapToolRun);
+[insertDataTool, readDataTool, updateDataTool, createTableTool, createIndexTool, dropTableTool, listTableTool, describeTableTool, listProceduresTool, describeProcedureTool, createProcedureTool, executeProcedureTool].forEach(wrapToolRun);
